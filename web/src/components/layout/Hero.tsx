@@ -87,9 +87,9 @@ export function Hero() {
       });
 
       // Interactive magnets for stickers
-      const stickers = document.querySelectorAll('.hero-sticker');
+      const stickers = document.querySelectorAll<HTMLElement>('.hero-sticker');
       stickers.forEach((sticker) => {
-        sticker.addEventListener('mousemove', (e: any) => {
+        sticker.addEventListener('mousemove', (e: MouseEvent) => {
           const rect = sticker.getBoundingClientRect();
           const x = e.clientX - rect.left - rect.width / 2;
           const y = e.clientY - rect.top - rect.height / 2;

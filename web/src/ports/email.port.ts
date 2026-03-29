@@ -6,7 +6,7 @@ const resend = new Resend(process.env.RESEND_API_KEY);
 
 export async function sendWaitlistConfirmation(email: string): Promise<boolean> {
   try {
-    const data = await resend.emails.send({
+    const { error: resendError } = await resend.emails.send({
       from: "Lumiq <hello@lumiq.ai>",
       to: email,
       subject: "you're on the list ✦",
@@ -29,8 +29,9 @@ export async function sendWaitlistConfirmation(email: string): Promise<boolean> 
       `,
     });
 
-    if (data.error) {
-       throw new Error(data.error.message);
+    if (resendError) {
+       logger.error({ email, resendError }, "Resend API returned an error (likely unverified domain or invalid API key)");
+       throw new Error(`Resend API Error: ${resendError.message}`);
     }
     
     return true;

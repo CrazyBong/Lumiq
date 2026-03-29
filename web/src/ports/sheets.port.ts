@@ -53,22 +53,61 @@ export async function addToWaitlist(email: string, source: string): Promise<bool
     return true;
   }
 
-  try {
-    const timestamp = new Date().toISOString();
-    
-    const response = await fetch(SHEETS_WEBHOOK_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email, timestamp, source }),
-    });
+  const MAX_RETRIES = 3;
+  let attempt = 0;
 
-    if (!response.ok) {
-      throw new Error(`Google Sheets Webhook Failed: ${response.statusText}`);
+  while (attempt < MAX_RETRIES) {
+    try {
+      const timestamp = new Date().toISOString();
+      const url = SHEETS_WEBHOOK_URL as string;
+      const bodyData = JSON.stringify({ email, timestamp, source });
+
+      // Let Node's native fetch automatically follow the 302 redirect from Google Apps Script.
+      // It will POST the data, follow the 302 Location header, switch to a GET request,
+      // and natively return the final execution contents (status 200).
+      const response = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: bodyData,
+        redirect: "follow",
+      });
+
+      if (!response.ok) {
+        throw new Error(`Google Sheets Webhook Failed: ${response.status} ${response.statusText}`);
+      }
+
+      // CRITICAL: Google Apps Script returns 200 OK even when the script crashes internally.
+      // It returns an HTML error page instead of JSON. We must detect this explicitly.
+      const contentType = response.headers.get("content-type") ?? "";
+      const responseText = await response.text();
+
+      if (!contentType.includes("application/json")) {
+        // Google returned HTML — this is a script-level error (e.g. getActiveSpreadsheet() null)
+        // Extract the error message from the HTML for better logging
+        const errorMatch = responseText.match(/<div[^>]*>([^<]*(?:Error|TypeError|Exception)[^<]*)<\/div>/i);
+        const scriptError = errorMatch ? errorMatch[1].replace(/&#39;/g, "'").replace(/&quot;/g, '"') : "Unknown Apps Script error";
+        throw new Error(`Google Apps Script error (returned HTML instead of JSON): ${scriptError}`);
+      }
+
+      const responseJson = JSON.parse(responseText);
+      if (responseJson.status !== "ok") {
+        throw new Error(`Google Apps Script returned error: ${responseJson.message ?? JSON.stringify(responseJson)}`);
+      }
+
+      return true;
+
+    } catch (error) {
+      attempt++;
+      logger.error({ email, error, attempt }, "Failed attempt to add to Google Sheets waitlist");
+      
+      if (attempt >= MAX_RETRIES) {
+        throw new AppError("SHEET_INSERT_FAILED", "Failed to register user to waitlist DB completely.", 500, { cause: error });
+      }
+      
+      // Exponential backoff: 1s, 2s, 4s...
+      await new Promise(resolve => setTimeout(resolve, Math.pow(2, attempt - 1) * 1000));
     }
-
-    return true;
-  } catch (error) {
-    logger.error({ email, error }, "Failed to add to Google Sheets waitlist");
-    throw new AppError("SHEET_INSERT_FAILED", "Failed to register user to waitlist DB", 500, { cause: error });
   }
+
+  return false;
 }
